@@ -17,6 +17,7 @@ using DBFAUpdater.Utils;
 using Avalonia.Platform.Storage;
 using System.Reflection;
 using Avalonia.Platform;
+using System.Diagnostics;
 
 namespace DBFAUpdater;
 
@@ -481,6 +482,11 @@ public partial class MainWindow : Window
 
             }
 
+            if (os.Platform == PlatformID.Win32NT)
+            {
+                await InstallWindowsRedists();
+            }
+
             if (formModel.Addon1 && (formModel.Profile == ProfileEnum.Retail || formModel.Version == VersionEnum.Stable))
             {
                 await InstallOpenPlatform(formModel.MainPath);
@@ -550,6 +556,60 @@ public partial class MainWindow : Window
             }
 
             this.HandleState();
+        }
+    }
+
+/**
+Windows Depedency Logic
+*/
+    private async Task InstallWindowsRedists()
+    {
+        //VC Redist
+        ProgressText.Header = "Downloading MSVC";
+        ProgressLoad.IsIndeterminate = false;
+        ProgressLoad.ShowProgressText = true;
+        await DownloadFile("https://aka.ms/vc14/vc_redist.x64.exe", "./vc_redist.x64.exe");
+        ProgressText.Header = "Installing MSVC";
+        ProgressLoad.IsIndeterminate = true;
+        ProgressLoad.ShowProgressText = false;
+        Process vcRedist = new Process();
+        vcRedist.StartInfo.UseShellExecute = true;
+        vcRedist.StartInfo.Verb = "runas";
+        vcRedist.StartInfo.Arguments = "/quiet";
+        vcRedist.StartInfo.FileName = "./vc_redist.x64.exe";
+        vcRedist.Start();
+        vcRedist.WaitForExit();
+        if (File.Exists("./vc_redist.x64.exe"))
+        {
+            File.Delete("./vc_redist.x64.exe");
+        }
+        //Game Input Redist
+        HttpResponseMessage response = await httpClient.GetAsync("https://api.github.com/repos/microsoftconnect/GameInput/releases?page=1");
+        ICollection<GitRelease>? releases = JsonConvert.DeserializeObject<ICollection<GitRelease>>(await response.Content.ReadAsStringAsync());
+        GitReleaseAsset? asset = releases?.First()?.Assets?.Where(ast => ast.Name != null && ast.Name.Contains("GameInputRedist.msi")).FirstOrDefault();
+        if (asset != null) {
+            ProgressText.Header = "Downloading GameInput";
+            ProgressLoad.IsIndeterminate = false;
+            ProgressLoad.ShowProgressText = true;
+            await DownloadFile(asset.DownloadUrl ?? "", "./GameInputRedist.msi");
+            ProgressText.Header = "Installing GameInput";
+            ProgressLoad.IsIndeterminate = true;
+            ProgressLoad.ShowProgressText = false;
+            Process gameInputInstaller = new Process();
+            gameInputInstaller.StartInfo.UseShellExecute = true;
+            gameInputInstaller.StartInfo.Verb = "runas";
+            gameInputInstaller.StartInfo.FileName = "msiexec.exe";
+            gameInputInstaller.StartInfo.Arguments = "/i .\\GameInputRedist.msi /quiet";
+            gameInputInstaller.Start();
+            gameInputInstaller.WaitForExit();
+            if (File.Exists("./GameInputRedist.msi"))
+            {
+                File.Delete("./GameInputRedist.msi");
+            }
+        } else
+        {
+            await ShowError("Failed to Find the latest GameInput release");
+            return;
         }
     }
 
